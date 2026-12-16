@@ -1,0 +1,12 @@
+Laptop Inspector 3.0 source package
+
+This package contains the updated Windows source code and automated Windows x64 publishing workflow.
+A compiled EXE is not included in this archive. The current build environment does not have the .NET SDK installed and cannot reach the package feeds, so an actual Windows publish could not be run here.
+
+To produce the portable EXE:
+1. Use Windows 10/11 x64.
+2. Install the .NET 10 SDK.
+3. Run build-windows.ps1 from the LaptopInspector2 project folder.
+4. Copy publish\LaptopInspector.exe to the USB drive.
+
+Alternatively, push this folder to a GitHub repository and run the GitHub Actions workflow. It publishes the Windows x64 EXE as an Actions artifact.
