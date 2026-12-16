@@ -1,4 +1,5 @@
 $ErrorActionPreference = "Stop"
+# Trigger automated GitHub Actions build for the portable Windows release.
 
 Write-Host "Checking .NET SDK..." -ForegroundColor Cyan
 dotnet --info
