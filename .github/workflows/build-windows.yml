@@ -1,0 +1,49 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '**.cs'
+      - '**.csproj'
+      - '**.manifest'
+      - '**.ps1'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Publish Windows x64 single-file EXE
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore and publish
+        shell: pwsh
+        run: dotnet publish .\LaptopInspector.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\publish
+
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          if (-not (Test-Path .\publish\LaptopInspector.exe)) {
+            throw 'LaptopInspector.exe was not produced.'
+          }
+          Get-Item .\publish\LaptopInspector.exe | Select-Object Name, Length
+
+      - name: Upload portable EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaptopInspector-win-x64
+          path: .\publish\LaptopInspector.exe
+          if-no-files-found: error
+          retention-days: 30
