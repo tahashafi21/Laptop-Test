@@ -5,6 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>LaptopInspector</AssemblyName>
     <RootNamespace>LaptopInspector</RootNamespace>
