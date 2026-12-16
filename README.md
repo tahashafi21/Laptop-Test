@@ -51,3 +51,8 @@ dotnet publish .\LaptopInspector.csproj -c Release -r win-x64 --self-contained t
 ## Build with GitHub Actions
 
 Push the project folder to a GitHub repository and run the **Build Windows EXE** workflow from the Actions tab. It publishes a Windows x64 single-file executable and uploads it as an artifact named `LaptopInspector-win-x64`.
+
+
+## Automated Windows build
+
+GitHub Actions builds a self-contained Windows x64 single-file executable on pushes to `main` and on manual workflow dispatch. Download `LaptopInspector-win-x64` from the workflow run's Artifacts section.
