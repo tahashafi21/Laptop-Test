@@ -1080,7 +1080,7 @@ ANativeActivity_onCreate:
 .Ljni_new_string_utf:
     stp x29, x30, [sp, #-16]!
     ldr x9, [x0]
-    ldr x16, [x9, #1344]               // NewStringUTF (168)
+    ldr x16, [x9, #1336]               // NewStringUTF (167)
     blr x16
     ldp x29, x30, [sp], #16
     ret
