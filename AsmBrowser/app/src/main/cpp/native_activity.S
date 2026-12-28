@@ -186,14 +186,11 @@ ANativeActivity_onCreate:
     mul w19, w19, w11
     udiv w19, w19, w10
 
-    adrp x9, .Lg_vheight
-    ldr w10, [x9, :lo12:.Lg_vheight]
-    adrp x9, .Lg_height
-    ldr w12, [x9, :lo12:.Lg_height]
-    cbz w12, .Ltouch_done
     mov w11, #360
     mul w20, w20, w11
     udiv w20, w20, w10
+    adrp x9, .Lg_vheight
+    ldr w10, [x9, :lo12:.Lg_vheight]
 
     cmp w20, #108
     b.lt .Ltouch_check_bottom
