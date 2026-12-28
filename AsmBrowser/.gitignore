@@ -4,3 +4,4 @@ build/
 local.properties
 .externalNativeBuild/
 .cxx/
+app/src/main/jniLibs/
