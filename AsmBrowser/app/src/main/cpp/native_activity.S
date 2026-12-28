@@ -60,7 +60,7 @@ ANativeActivity_onCreate:
     str xzr, [x9, :lo12:.Lg_window]
     ret
 
-/* NativeActivity passes its ALooper* at offset 72 on 64-bit Android. */
+/* Attach to the Looper already prepared for the NativeActivity main thread. */
 .p2align 2
 .Linput_queue_created:
     stp x29, x30, [sp, #-32]!
@@ -69,13 +69,21 @@ ANativeActivity_onCreate:
     mov x20, x1                       // AInputQueue*
     adrp x9, .Lg_queue
     str x20, [x9, :lo12:.Lg_queue]
-    ldr x1, [x19, #72]                // activity->looper
+    bl ALooper_forThread             // NativeActivity has no public looper field
+    cbz x0, .Linput_attach_failed
+    mov x1, x0
     mov x0, x20
     mov w2, #1                        // looper ident
     adrp x3, .Linput_callback
     add x3, x3, :lo12:.Linput_callback
     mov x4, xzr
     bl AInputQueue_attachLooper
+    cmp w0, #0
+    b.eq .Linput_attach_done
+.Linput_attach_failed:
+    adrp x9, .Lg_queue
+    str xzr, [x9, :lo12:.Lg_queue]
+.Linput_attach_done:
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #32
     ret
