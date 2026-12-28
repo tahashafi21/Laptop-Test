@@ -583,7 +583,7 @@ ANativeActivity_onCreate:
 .Lg_height:
     .word 0
 .Lg_vheight:
-    .word 800
+    .word 0
 .Lg_mode:
     .word 0
 
