@@ -1,40 +1,30 @@
 # AsmBrowser
 
-AsmBrowser 0.2.0 — pure AArch64 Assembly Android shell.
+AsmBrowser 0.3.0 — pure AArch64 Assembly Android shell.
 
-## Version 0.2
+## Version 0.3
 
-- Receives Android NativeActivity input-queue events using the current thread's ALooper.
-- Handles touch ACTION_UP events in Assembly.
-- Tapping the URL field highlights it.
-- Tapping one of the three lower navigation hit areas changes the active indicator.
-- Redraws the native window after touch input.
-- Targets ARM64-v8a only.
-- Contains no app-authored Java, Kotlin, C, or C++ source.
+- Responsive 360-unit logical layout scaled uniformly to the actual NativeActivity window width.
+- Logical viewport height calculated from the real window dimensions; bottom navigation stays anchored to the available content area.
+- All drawing rectangles are clipped to the actual ANativeWindow buffer.
+- Touch coordinates are converted using the same scale as drawing, so hit areas match the visible controls on high-density phones.
+- Android system bars retain their normal reserved area: target SDK is 34 to avoid Android 15's target-35 forced edge-to-edge mode before insets support is implemented.
+- Input queue is attached to the NativeActivity UI thread's existing ALooper.
+- ARM64-v8a only; no app-authored Java, Kotlin, C, or C++ source.
 
-The bottom navigation hit areas currently provide visual interaction only. The URL field is not an editable text field yet, and no network request or page navigation is implemented.
+## Current limitations
 
-## Scope
-
-This is still an early native browser shell, not a daily-use web browser. It does not yet include keyboard text entry, DNS, HTTP/HTTPS, HTML, CSS, JavaScript, history, downloads, or real tabs.
+This is still an early native browser shell, not a daily-use web browser. The URL bar is a visual control only; the keyboard is not integrated. Back/refresh/tabs indicators respond visually but do not yet navigate pages. DNS, HTTP/HTTPS, HTML, CSS, JavaScript, bookmarks, downloads, and real tabs are not implemented. Device-specific runtime testing is still required.
 
 ## Build
 
 Requirements: JDK 17, Android SDK Platform 35, NDK 27.2.12479018, and Gradle 8.9.
 
-The workflow assembles the AArch64 shared library directly with NDK Clang from:
-
-`app/src/main/cpp/native_activity.S`
-
-It packages the library as:
-
-`lib/arm64-v8a/libasmbrowser.so`
-
-Then Gradle produces:
+The workflow assembles `app/src/main/cpp/native_activity.S` directly with the NDK Clang toolchain, links `libasmbrowser.so`, packages it in `lib/arm64-v8a/`, and builds:
 
 `app/build/outputs/apk/debug/app-debug.apk`
 
-Run locally after preparing the native library with the equivalent NDK Clang commands shown in `.github/workflows/build-asmbrowser.yml`:
+Run locally after preparing the native library with the equivalent commands in `.github/workflows/build-asmbrowser.yml`:
 
 ```bash
 gradle --no-daemon :app:assembleDebug
@@ -50,7 +40,7 @@ The Android platform supplies `android.app.NativeActivity`; the project itself h
 
 ## Next milestones
 
-1. Soft-keyboard integration and URL text entry.
+1. Soft-keyboard integration and editable URL input.
 2. URL parsing and DNS.
 3. HTTP and secure HTTPS transport.
 4. HTML tokenizer, parser, and small DOM.
