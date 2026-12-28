@@ -669,9 +669,68 @@ ANativeActivity_onCreate:
     add x1, x1, :lo12:.Lstr_activity_class
     bl .Ljni_find_class
     cbz x0, .Lwebview_init_done
+    mov x25, x0
+
+    // NativeActivity normally takes over the Window's surface and input
+    // queue. Release both so Android's normal View system can draw the
+    // WebView, deliver touch/key events, and show the soft keyboard.
+    mov x0, x19
+    mov x1, x25
+    adrp x2, .Lstr_get_window
+    add x2, x2, :lo12:.Lstr_get_window
+    adrp x3, .Lstr_get_window_sig
+    add x3, x3, :lo12:.Lstr_get_window_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    mov x0, x19
+    mov x1, x20
+    mov x2, x23
+    mov x3, xzr
+    bl .Ljni_call_object
+    cbz x0, .Lwebview_init_done
+    mov x24, x0
+
+    mov x0, x19
+    adrp x1, .Lstr_window_class
+    add x1, x1, :lo12:.Lstr_window_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_init_done
     mov x22, x0
+
     mov x0, x19
     mov x1, x22
+    adrp x2, .Lstr_take_surface
+    add x2, x2, :lo12:.Lstr_take_surface
+    adrp x3, .Lstr_take_surface_sig
+    add x3, x3, :lo12:.Lstr_take_surface_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov x3, xzr
+    bl .Ljni_call_void
+
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_take_input_queue
+    add x2, x2, :lo12:.Lstr_take_input_queue
+    adrp x3, .Lstr_take_input_queue_sig
+    add x3, x3, :lo12:.Lstr_take_input_queue_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov x3, xzr
+    bl .Ljni_call_void
+
+    // Now install the WebView as the normal content view.
+    mov x0, x19
+    mov x1, x25
     adrp x2, .Lstr_set_content_view
     add x2, x2, :lo12:.Lstr_set_content_view
     adrp x3, .Lstr_set_content_view_sig
@@ -1211,6 +1270,13 @@ ANativeActivity_onCreate:
 .Lstr_webview_client_class:.asciz "android/webkit/WebViewClient"
 .Lstr_websettings_class:   .asciz "android/webkit/WebSettings"
 .Lstr_activity_class:     .asciz "android/app/Activity"
+.Lstr_window_class:        .asciz "android/view/Window"
+.Lstr_get_window:          .asciz "getWindow"
+.Lstr_get_window_sig:      .asciz "()Landroid/view/Window;"
+.Lstr_take_surface:        .asciz "takeSurface"
+.Lstr_take_surface_sig:    .asciz "(Landroid/view/SurfaceHolder$Callback2;)V"
+.Lstr_take_input_queue:    .asciz "takeInputQueue"
+.Lstr_take_input_queue_sig:.asciz "(Landroid/view/InputQueue$Callback;)V"
 .Lstr_init:                .asciz "<init>"
 .Lstr_webview_ctor_sig:    .asciz "(Landroid/content/Context;)V"
 .Lstr_void_ctor_sig:       .asciz "()V"
