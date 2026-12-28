@@ -11,13 +11,13 @@ AsmBrowser 0.4.0 — ARM64 Android browser prototype with an Assembly applicatio
 - A WebViewClient keeps regular links and redirects inside the app.
 - JavaScript, DOM storage, mobile viewport scaling, and pinch zoom are enabled.
 - WebView pause/resume/destroy lifecycle callbacks are connected to NativeActivity.
-- Android Back key is routed to WebView history when the native input queue receives it.
+- Releases NativeActivity's surface/input-queue takeover so Android's regular View system handles browser taps and the on-screen keyboard.
 - Soft keyboard uses resize behavior; HTTP cleartext is allowed for sites that still require it.
 - The application source remains AArch64 Assembly plus Android XML/build files. There is no app-authored Java, Kotlin, C, or C++ code.
 
 ## Current limitations
 
-This is an early browser prototype, not yet a full daily-use browser. The start page is the address/search entry point; a persistent address bar while viewing a website is not implemented. Tabs, bookmarks, downloads, browser settings, permission prompts, a custom SSL interstitial, and a full download manager are not implemented. Site compatibility depends on the Android System WebView provider installed on the device. Some websites may require features such as file upload, popup windows, DRM, or browser APIs that this prototype does not yet expose. Physical-device testing is still required.
+This is an early browser prototype, not yet a full daily-use browser. The start page is the address/search entry point; a persistent address bar while viewing a website and reliable browser-history Back handling are not implemented yet. Tabs, bookmarks, downloads, browser settings, permission prompts, a custom SSL interstitial, and a full download manager are not implemented. Site compatibility depends on the Android System WebView provider installed on the device. Some websites may require features such as file upload, popup windows, DRM, or browser APIs that this prototype does not yet expose. Physical-device testing is still required.
 
 ## Build
 
