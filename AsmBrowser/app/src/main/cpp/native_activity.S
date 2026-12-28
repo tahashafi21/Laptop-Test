@@ -1021,80 +1021,170 @@ ANativeActivity_onCreate:
     ldp x29, x30, [sp], #96
     ret
 
-/* JNI table-call helpers. Arguments follow the JNI C ABI. */
+/* JNI table-call helpers. Every operation is followed by an exception check.
+ * A Java exception is cleared and reported as a null/zero result, preventing
+ * a pending exception or null method ID from aborting the native process.
+ */
+.p2align 2
+.Ljni_check_exception:
+    stp x29, x30, [sp, #-32]!
+    stp x19, x20, [sp, #16]
+    mov x19, x0
+    mov x20, x1
+    ldr x9, [x19]
+    ldr x16, [x9, #120]               // ExceptionOccurred (15)
+    mov x0, x19
+    blr x16
+    cbz x0, .Ljni_check_ok
+    mov x0, x19
+    ldr x9, [x0]
+    ldr x16, [x9, #136]               // ExceptionClear (17)
+    blr x16
+    mov x20, xzr
+.Ljni_check_ok:
+    mov x0, x20
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+
 .p2align 2
 .Ljni_find_class:
     stp x29, x30, [sp, #-16]!
+    str x0, [sp]
     ldr x9, [x0]
-    ldr x16, [x9, #48]                 // JNINativeInterface::FindClass (6)
+    ldr x16, [x9, #48]                // FindClass (6)
     blr x16
+    mov x1, x0
+    ldr x0, [sp]
+    bl .Ljni_check_exception
     ldp x29, x30, [sp], #16
     ret
 
 .p2align 2
 .Ljni_get_method:
     stp x29, x30, [sp, #-16]!
+    str x0, [sp]
     ldr x9, [x0]
-    ldr x16, [x9, #264]                // GetMethodID (33)
+    ldr x16, [x9, #264]               // GetMethodID (33)
     blr x16
+    mov x1, x0
+    ldr x0, [sp]
+    bl .Ljni_check_exception
     ldp x29, x30, [sp], #16
     ret
 
 .p2align 2
 .Ljni_new_object:
+    cbz x2, .Ljni_new_object_null
     stp x29, x30, [sp, #-16]!
+    str x0, [sp]
     ldr x9, [x0]
-    ldr x16, [x9, #240]                // NewObjectA (30)
+    ldr x16, [x9, #240]               // NewObjectA (30)
     blr x16
+    mov x1, x0
+    ldr x0, [sp]
+    bl .Ljni_check_exception
     ldp x29, x30, [sp], #16
+    ret
+.Ljni_new_object_null:
+    mov x0, xzr
     ret
 
 .p2align 2
 .Ljni_new_global:
     stp x29, x30, [sp, #-16]!
+    str x0, [sp]
     ldr x9, [x0]
-    ldr x16, [x9, #168]                // NewGlobalRef (21)
+    ldr x16, [x9, #168]               // NewGlobalRef (21)
     blr x16
+    mov x1, x0
+    ldr x0, [sp]
+    bl .Ljni_check_exception
     ldp x29, x30, [sp], #16
     ret
 
 .p2align 2
 .Ljni_call_object:
+    cbz x2, .Ljni_call_object_null
     stp x29, x30, [sp, #-16]!
+    str x0, [sp]
     ldr x9, [x0]
-    ldr x16, [x9, #288]                // CallObjectMethodA (36)
+    ldr x16, [x9, #288]               // CallObjectMethodA (36)
     blr x16
+    mov x1, x0
+    ldr x0, [sp]
+    bl .Ljni_check_exception
     ldp x29, x30, [sp], #16
+    ret
+.Ljni_call_object_null:
+    mov x0, xzr
     ret
 
 .p2align 2
 .Ljni_call_void:
+    cbz x2, .Ljni_call_void_null
     stp x29, x30, [sp, #-16]!
+    str x0, [sp]
     ldr x9, [x0]
-    ldr x16, [x9, #504]                // CallVoidMethodA (63)
+    ldr x16, [x9, #504]               // CallVoidMethodA (63)
     blr x16
+    mov x1, xzr
+    ldr x0, [sp]
+    bl .Ljni_check_exception
     ldp x29, x30, [sp], #16
+    ret
+.Ljni_call_void_null:
+    mov x0, xzr
     ret
 
 .p2align 2
 .Ljni_new_string_utf:
     stp x29, x30, [sp, #-16]!
+    str x0, [sp]
     ldr x9, [x0]
-    ldr x16, [x9, #1336]               // NewStringUTF (167)
+    ldr x16, [x9, #1336]              // NewStringUTF (167)
     blr x16
+    mov x1, x0
+    ldr x0, [sp]
+    bl .Ljni_check_exception
     ldp x29, x30, [sp], #16
     ret
 
 .p2align 2
 .Ljni_call_boolean_void:
+    cbz x2, .Ljni_call_boolean_void_null
     stp x29, x30, [sp, #-32]!
+    str x0, [sp, #0]
     str w3, [sp, #16]
     str xzr, [sp, #24]
     add x3, sp, #16
     ldr x9, [x0]
-    ldr x16, [x9, #504]                // CallVoidMethodA (63)
+    ldr x16, [x9, #504]               // CallVoidMethodA (63)
     blr x16
+    mov x1, xzr
+    ldr x0, [sp, #0]
+    bl .Ljni_check_exception
     ldp x29, x30, [sp], #32
+    ret
+.Ljni_call_boolean_void_null:
+    mov x0, xzr
+    ret
+
+.p2align 2
+.Ljni_call_boolean:
+    cbz x2, .Ljni_call_boolean_null
+    stp x29, x30, [sp, #-16]!
+    str x0, [sp]
+    ldr x9, [x0]
+    ldr x16, [x9, #312]               // CallBooleanMethodA (39)
+    blr x16
+    mov x1, x0
+    ldr x0, [sp]
+    bl .Ljni_check_exception
+    ldp x29, x30, [sp], #16
+    ret
+.Ljni_call_boolean_null:
+    mov x0, xzr
     ret
 
 /* Try WebView.goBack() when the Android Back key is received. */
@@ -1129,9 +1219,7 @@ ANativeActivity_onCreate:
     mov x1, x20
     mov x2, x22
     mov x3, xzr
-    ldr x9, [x0]
-    ldr x16, [x9, #312]                // CallBooleanMethodA (39)
-    blr x16
+    bl .Ljni_call_boolean
     cbz w0, .Lwebview_back_done
 
     mov x0, x19
@@ -1309,6 +1397,6 @@ ANativeActivity_onCreate:
 .Lstr_on_pause:            .asciz "onPause"
 .Lstr_destroy:             .asciz "destroy"
 .Lstr_home_html:
-    .asciz "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'><meta name='color-scheme' content='dark'><title>AsmBrowser</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1020;color:#edf2ff;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;display:flex;justify-content:center;align-items:flex-start;padding:12vh 18px 40px}.wrap{width:min(100%,560px)}.brand{font-size:14px;letter-spacing:.18em;text-transform:uppercase;color:#9aa8c7;font-weight:700}.logo{font-size:40px;font-weight:800;letter-spacing:-.05em;margin:12px 0 8px}.logo span{color:#70a5ff}.sub{color:#9aa8c7;margin:0 0 30px}.search{display:flex;gap:8px;background:#171f33;border:1px solid #34415d;border-radius:17px;padding:7px;box-shadow:0 14px 40px #0005}.search input{min-width:0;flex:1;background:transparent;border:0;outline:0;color:white;font-size:16px;padding:12px}.search button{border:0;border-radius:12px;padding:0 20px;background:#77a8ff;color:#081327;font-weight:800;font-size:15px}.hint{font-size:12px;color:#8090b3;margin:10px 4px 26px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{display:block;text-decoration:none;color:#edf2ff;background:#151e30;border:1px solid #293650;border-radius:14px;padding:17px}.tile b{display:block;margin-bottom:5px}.tile small{color:#91a0bf}.foot{margin-top:30px;text-align:center;color:#7181a3;font-size:11px}</style></head><body><main class='wrap'><div class='brand'>AARCH64 / ANDROID</div><div class='logo'>Asm<span>Browser</span></div><p class='sub'>A small browser, built in Assembly.</p><form class='search' onsubmit='return go()'><input id='q' type='text' placeholder='Search or enter a website address' autocomplete='off' autocapitalize='none' spellcheck='false'><button type='submit'>Go</button></form><div class='hint'>Try a website like example.com, or type something to search.</div><section class='grid'><a class='tile' href='https://www.google.com/'><b>Google</b><small>Search the web</small></a><a class='tile' href='https://www.wikipedia.org/'><b>Wikipedia</b><small>Explore knowledge</small></a><a class='tile' href='https://github.com/'><b>GitHub</b><small>Projects and code</small></a><a class='tile' href='https://example.com/'><b>Example</b><small>Test a simple page</small></a></section><div class='foot'>Web rendering powered by Android System WebView</div></main><script>function go(){let s=document.getElementById('q').value.trim();if(!s)return false;if(!s.startsWith('http://')&&!s.startsWith('https://')){{if(s.includes(' ')||!s.includes('.'))s='https://www.google.com/search?q='+encodeURIComponent(s);else s='https://'+s;}location.href=s;return false;}</script></body></html>"
+    .asciz "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'><meta name='color-scheme' content='dark'><title>AsmBrowser</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1020;color:#edf2ff;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;display:flex;justify-content:center;align-items:flex-start;padding:12vh 18px 40px}.wrap{width:min(100%,560px)}.brand{font-size:14px;letter-spacing:.18em;text-transform:uppercase;color:#9aa8c7;font-weight:700}.logo{font-size:40px;font-weight:800;letter-spacing:-.05em;margin:12px 0 8px}.logo span{color:#70a5ff}.sub{color:#9aa8c7;margin:0 0 30px}.search{display:flex;gap:8px;background:#171f33;border:1px solid #34415d;border-radius:17px;padding:7px;box-shadow:0 14px 40px #0005}.search input{min-width:0;flex:1;background:transparent;border:0;outline:0;color:white;font-size:16px;padding:12px}.search button{border:0;border-radius:12px;padding:0 20px;background:#77a8ff;color:#081327;font-weight:800;font-size:15px}.hint{font-size:12px;color:#8090b3;margin:10px 4px 26px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{display:block;text-decoration:none;color:#edf2ff;background:#151e30;border:1px solid #293650;border-radius:14px;padding:17px}.tile b{display:block;margin-bottom:5px}.tile small{color:#91a0bf}.foot{margin-top:30px;text-align:center;color:#7181a3;font-size:11px}</style></head><body><main class='wrap'><div class='brand'>AARCH64 / ANDROID</div><div class='logo'>Asm<span>Browser</span></div><p class='sub'>A small browser, built in Assembly.</p><form class='search' onsubmit='return go()'><input id='q' type='text' placeholder='Search or enter a website address' autocomplete='off' autocapitalize='none' spellcheck='false'><button type='submit'>Go</button></form><div class='hint'>Try a website like example.com, or type something to search.</div><section class='grid'><a class='tile' href='https://www.google.com/'><b>Google</b><small>Search the web</small></a><a class='tile' href='https://www.wikipedia.org/'><b>Wikipedia</b><small>Explore knowledge</small></a><a class='tile' href='https://github.com/'><b>GitHub</b><small>Projects and code</small></a><a class='tile' href='https://example.com/'><b>Example</b><small>Test a simple page</small></a></section><div class='foot'>Web rendering powered by Android System WebView</div></main><script>function go(){let s=document.getElementById('q').value.trim();if(!s)return false;if(!s.startsWith('http://')&&!s.startsWith('https://')){if(s.includes(' ')||!s.includes('.'))s='https://www.google.com/search?q='+encodeURIComponent(s);else s='https://'+s;}location.href=s;return false;}</script></body></html>"
 
 .section .note.GNU-stack,"",%progbits
