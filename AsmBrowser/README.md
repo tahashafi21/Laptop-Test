@@ -19,7 +19,25 @@ The address bar and content area are visual placeholders. This milestone does no
 
 ## Build locally
 
-Requirements: JDK 17, Android SDK Platform 35, NDK 27.2.12479018, CMake 3.22.1, and Gradle 8.9.
+Requirements: JDK 17, Android SDK Platform 35, NDK 27.2.12479018, and Gradle 8.9.
+
+First assemble the native ARM64 shared library with the NDK Clang toolchain:
+
+```bash
+NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+OUT="app/src/main/jniLibs/arm64-v8a"
+mkdir -p "$OUT"
+"$TOOLCHAIN/bin/clang" --target=aarch64-linux-android24 \
+  --sysroot="$TOOLCHAIN/sysroot" -fPIC -c \
+  app/src/main/cpp/native_activity.S -o /tmp/native_activity.o
+"$TOOLCHAIN/bin/clang" --target=aarch64-linux-android24 \
+  --sysroot="$TOOLCHAIN/sysroot" -shared -fPIC \
+  -Wl,-soname,libasmbrowser.so -Wl,-z,max-page-size=16384 \
+  -o "$OUT/libasmbrowser.so" /tmp/native_activity.o -landroid
+```
+
+Then build the APK:
 
 ```bash
 gradle --no-daemon :app:assembleDebug
@@ -30,9 +48,8 @@ The debug APK is written to app/build/outputs/apk/debug/app-debug.apk.
 ## Source layout
 
 - app/src/main/cpp/native_activity.S — all app-native logic, AArch64 Assembly only.
-- app/src/main/cpp/CMakeLists.txt — ASM-only native build.
 - app/src/main/AndroidManifest.xml — declares the platform NativeActivity and native library.
-- .github/workflows/build-asmbrowser.yml — reproducible ARM64 APK build and artifact upload.
+- .github/workflows/build-asmbrowser.yml — assembles the ARM64 .so with NDK Clang, packages it, and uploads the APK.
 
 The Android platform supplies the android.app.NativeActivity framework class; the project itself has no Java/Kotlin activity source. The manifest sets android:hasCode="false".
 
