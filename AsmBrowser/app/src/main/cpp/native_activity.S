@@ -78,8 +78,7 @@ ANativeActivity_onCreate:
     add x3, x3, :lo12:.Linput_callback
     mov x4, xzr
     bl AInputQueue_attachLooper
-    cmp w0, #0
-    b.eq .Linput_attach_done
+    b .Linput_attach_done
 .Linput_attach_failed:
     adrp x9, .Lg_queue
     str xzr, [x9, :lo12:.Lg_queue]
