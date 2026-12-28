@@ -156,6 +156,17 @@ ANativeActivity_onCreate:
     cmp w0, #1                         // AMOTION_EVENT_ACTION_UP
     b.ne .Linput_finish_event
 
+    mov x0, x20
+    mov w1, wzr
+    bl AMotionEvent_getX
+    fcvtzs w21, s0
+    mov x0, x20
+    mov w1, wzr
+    bl AMotionEvent_getY
+    fcvtzs w22, s0
+    mov w0, w21
+    mov w1, w22
+    bl .Lhandle_touch
     b .Linput_finish_event
 
 .Linput_key_event:
@@ -170,18 +181,6 @@ ANativeActivity_onCreate:
     b.ne .Linput_finish_event
     bl .Lwebview_go_back
     b .Linput_finish_event
-
-    mov x0, x20
-    mov w1, wzr
-    bl AMotionEvent_getX
-    fcvtzs w21, s0
-    mov x0, x20
-    mov w1, wzr
-    bl AMotionEvent_getY
-    fcvtzs w22, s0
-    mov w0, w21
-    mov w1, w22
-    bl .Lhandle_touch
 
 .Linput_finish_event:
     mov x0, x19
