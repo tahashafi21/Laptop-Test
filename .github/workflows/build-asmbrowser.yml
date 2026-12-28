@@ -1,0 +1,70 @@
+name: Build AsmBrowser ARM64 APK
+
+on:
+  push:
+    paths:
+      - "AsmBrowser/**"
+      - ".github/workflows/build-asmbrowser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build pure Assembly Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build components
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmake;3.22.1"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Verify the app has no managed-language source
+        shell: bash
+        run: |
+          if find AsmBrowser/app/src/main -type f \( -name "*.java" -o -name "*.kt" -o -name "*.c" -o -name "*.cc" -o -name "*.cpp" \) | grep -q .; then
+            echo "Unexpected Java/Kotlin/C/C++ source found."
+            exit 1
+          fi
+          echo "Verified: application source is Assembly plus Android XML/build files."
+
+      - name: Build debug APK
+        run: gradle --no-daemon -p AsmBrowser :app:clean :app:assembleDebug
+
+      - name: Verify ARM64 native library is packaged
+        shell: bash
+        run: |
+          APK="AsmBrowser/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -Z1 "$APK" | grep -qx "lib/arm64-v8a/libasmbrowser.so"
+          echo "APK exists and contains lib/arm64-v8a/libasmbrowser.so"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AsmBrowser-arm64-debug-apk
+          path: AsmBrowser/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
