@@ -25,6 +25,18 @@ ANativeActivity_onCreate:
     adrp x10, .Linput_queue_destroyed
     add x10, x10, :lo12:.Linput_queue_destroyed
     str x10, [x9, #96]
+    // Keep the system WebView in sync with the NativeActivity lifecycle.
+    adrp x10, .Lactivity_resume
+    add x10, x10, :lo12:.Lactivity_resume
+    str x10, [x9, #8]
+    adrp x10, .Lactivity_pause
+    add x10, x10, :lo12:.Lactivity_pause
+    str x10, [x9, #24]
+    adrp x10, .Lactivity_destroy
+    add x10, x10, :lo12:.Lactivity_destroy
+    str x10, [x9, #40]
+    // Create the real web view using Android framework classes via JNI.
+    bl .Lwebview_init
     ldp x29, x30, [sp], #16
     ret
 .size ANativeActivity_onCreate, .-ANativeActivity_onCreate
@@ -133,6 +145,8 @@ ANativeActivity_onCreate:
 
     mov x0, x20
     bl AInputEvent_getType
+    cmp w0, #1                         // AINPUT_EVENT_TYPE_KEY
+    b.eq .Linput_key_event
     cmp w0, #2                         // AINPUT_EVENT_TYPE_MOTION
     b.ne .Linput_finish_event
 
@@ -141,6 +155,21 @@ ANativeActivity_onCreate:
     and w0, w0, #0xff
     cmp w0, #1                         // AMOTION_EVENT_ACTION_UP
     b.ne .Linput_finish_event
+
+    b .Linput_finish_event
+
+.Linput_key_event:
+    // Use Android's Back key to navigate the WebView history when available.
+    mov x0, x20
+    bl AKeyEvent_getAction
+    cmp w0, #1                         // AKEY_EVENT_ACTION_UP
+    b.ne .Linput_finish_event
+    mov x0, x20
+    bl AKeyEvent_getKeyCode
+    cmp w0, #4                         // AKEYCODE_BACK
+    b.ne .Linput_finish_event
+    bl .Lwebview_go_back
+    b .Linput_finish_event
 
     mov x0, x20
     mov w1, wzr
@@ -572,6 +601,592 @@ ANativeActivity_onCreate:
 .Ldraw_rect_done:
     ret
 
+
+/* -------------------------------------------------------------------------
+ * Android System WebView bridge.
+ *
+ * The application logic remains AArch64 Assembly. JNI calls instantiate the
+ * platform-provided android.webkit.WebView and its WebViewClient; no Java,
+ * Kotlin, C, or C++ application source is added to the APK.
+ * ------------------------------------------------------------------------- */
+
+.p2align 2
+.Lwebview_init:
+    stp x29, x30, [sp, #-96]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    stp x23, x24, [sp, #48]
+    stp x25, x26, [sp, #64]
+    stp x27, x28, [sp, #80]
+    sub sp, sp, #64
+
+    // ANativeActivity: env at +16, Activity jobject at +24.
+    mov x27, x0
+    ldr x19, [x27, #16]
+    ldr x20, [x27, #24]
+    cbz x19, .Lwebview_init_done
+    adrp x9, .Lg_env
+    str x19, [x9, :lo12:.Lg_env]
+
+    // new WebView(activity)
+    mov x0, x19
+    adrp x1, .Lstr_webview_class
+    add x1, x1, :lo12:.Lstr_webview_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_init_done
+    mov x22, x0
+
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_init
+    add x2, x2, :lo12:.Lstr_init
+    adrp x3, .Lstr_webview_ctor_sig
+    add x3, x3, :lo12:.Lstr_webview_ctor_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    str x20, [sp]
+    mov x0, x19
+    mov x1, x22
+    mov x2, x23
+    mov x3, sp
+    bl .Ljni_new_object
+    cbz x0, .Lwebview_init_done
+    mov x21, x0
+
+    // Keep the WebView in a global reference for lifecycle/back callbacks.
+    mov x0, x19
+    mov x1, x21
+    bl .Ljni_new_global
+    cbz x0, .Lwebview_init_done
+    mov x21, x0
+    adrp x9, .Lg_webview
+    str x21, [x9, :lo12:.Lg_webview]
+
+    // Replace NativeActivity's native surface content with the WebView.
+    mov x0, x19
+    adrp x1, .Lstr_activity_class
+    add x1, x1, :lo12:.Lstr_activity_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_init_done
+    mov x22, x0
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_content_view
+    add x2, x2, :lo12:.Lstr_set_content_view
+    adrp x3, .Lstr_set_content_view_sig
+    add x3, x3, :lo12:.Lstr_set_content_view_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    str x21, [sp]
+    mov x0, x19
+    mov x1, x20
+    mov x2, x23
+    mov x3, sp
+    bl .Ljni_call_void
+
+    // A WebViewClient keeps ordinary links and redirects inside this app.
+    mov x0, x19
+    adrp x1, .Lstr_webview_class
+    add x1, x1, :lo12:.Lstr_webview_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_init_done
+    mov x22, x0
+    mov x0, x19
+    adrp x1, .Lstr_webview_client_class
+    add x1, x1, :lo12:.Lstr_webview_client_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_init_done
+    mov x24, x0
+    mov x0, x19
+    mov x1, x24
+    adrp x2, .Lstr_init
+    add x2, x2, :lo12:.Lstr_init
+    adrp x3, .Lstr_void_ctor_sig
+    add x3, x3, :lo12:.Lstr_void_ctor_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov x3, xzr
+    bl .Ljni_new_object
+    cbz x0, .Lwebview_init_done
+    mov x25, x0
+
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_webview_client
+    add x2, x2, :lo12:.Lstr_set_webview_client
+    adrp x3, .Lstr_set_webview_client_sig
+    add x3, x3, :lo12:.Lstr_set_webview_client_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    str x25, [sp]
+    mov x0, x19
+    mov x1, x21
+    mov x2, x23
+    mov x3, sp
+    bl .Ljni_call_void
+
+    // Configure the engine for normal, secure web browsing and mobile pages.
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_get_settings
+    add x2, x2, :lo12:.Lstr_get_settings
+    adrp x3, .Lstr_get_settings_sig
+    add x3, x3, :lo12:.Lstr_get_settings_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    mov x0, x19
+    mov x1, x21
+    mov x2, x23
+    mov x3, xzr
+    bl .Ljni_call_object
+    cbz x0, .Lwebview_init_done
+    mov x24, x0
+
+    mov x0, x19
+    adrp x1, .Lstr_websettings_class
+    add x1, x1, :lo12:.Lstr_websettings_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_init_done
+    mov x22, x0
+
+    // JavaScript enabled: required by many modern sites.
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_js
+    add x2, x2, :lo12:.Lstr_set_js
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #1
+    bl .Ljni_call_boolean_void
+
+    // DOM storage.
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_dom
+    add x2, x2, :lo12:.Lstr_set_dom
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #1
+    bl .Ljni_call_boolean_void
+
+    // Responsive page scaling on mobile sites.
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_overview
+    add x2, x2, :lo12:.Lstr_set_overview
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #1
+    bl .Ljni_call_boolean_void
+
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_wide_view
+    add x2, x2, :lo12:.Lstr_set_wide_view
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #1
+    bl .Ljni_call_boolean_void
+
+    // Pinch zoom, without the old on-screen zoom buttons.
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_support_zoom
+    add x2, x2, :lo12:.Lstr_set_support_zoom
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #1
+    bl .Ljni_call_boolean_void
+
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_builtin_zoom
+    add x2, x2, :lo12:.Lstr_set_builtin_zoom
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #1
+    bl .Ljni_call_boolean_void
+
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_display_zoom
+    add x2, x2, :lo12:.Lstr_set_display_zoom
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #0
+    bl .Ljni_call_boolean_void
+
+    // Do not allow arbitrary JavaScript-created windows/popups.
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_js_popups
+    add x2, x2, :lo12:.Lstr_set_js_popups
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #0
+    bl .Ljni_call_boolean_void
+
+    // Disable local file/content access for pages loaded from the network.
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_file_access
+    add x2, x2, :lo12:.Lstr_set_file_access
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #0
+    bl .Ljni_call_boolean_void
+
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_set_content_access
+    add x2, x2, :lo12:.Lstr_set_content_access
+    adrp x3, .Lstr_bool_sig
+    add x3, x3, :lo12:.Lstr_bool_sig
+    bl .Ljni_get_method
+    mov x23, x0
+    mov x0, x19
+    mov x1, x24
+    mov x2, x23
+    mov w3, #0
+    bl .Ljni_call_boolean_void
+
+    // Build the start/search page as UTF-8 and load it with a stable HTTPS
+    // origin so the page can use normal Web APIs and local storage.
+    mov x0, x19
+    adrp x1, .Lstr_webview_class
+    add x1, x1, :lo12:.Lstr_webview_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_init_done
+    mov x22, x0
+
+    mov x0, x19
+    adrp x1, .Lstr_home_base
+    add x1, x1, :lo12:.Lstr_home_base
+    bl .Ljni_new_string_utf
+    str x0, [sp, #0]
+
+    mov x0, x19
+    adrp x1, .Lstr_home_html
+    add x1, x1, :lo12:.Lstr_home_html
+    bl .Ljni_new_string_utf
+    str x0, [sp, #8]
+
+    mov x0, x19
+    adrp x1, .Lstr_html_mime
+    add x1, x1, :lo12:.Lstr_html_mime
+    bl .Ljni_new_string_utf
+    str x0, [sp, #16]
+
+    mov x0, x19
+    adrp x1, .Lstr_utf8
+    add x1, x1, :lo12:.Lstr_utf8
+    bl .Ljni_new_string_utf
+    str x0, [sp, #24]
+    str xzr, [sp, #32]
+
+    mov x0, x19
+    mov x1, x22
+    adrp x2, .Lstr_load_data_base
+    add x2, x2, :lo12:.Lstr_load_data_base
+    adrp x3, .Lstr_load_data_base_sig
+    add x3, x3, :lo12:.Lstr_load_data_base_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_init_done
+    mov x23, x0
+    mov x0, x19
+    mov x1, x21
+    mov x2, x23
+    mov x3, sp
+    bl .Ljni_call_void
+
+.Lwebview_init_done:
+    add sp, sp, #64
+    ldp x27, x28, [sp, #80]
+    ldp x25, x26, [sp, #64]
+    ldp x23, x24, [sp, #48]
+    ldp x21, x22, [sp, #32]
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #96
+    ret
+
+/* JNI table-call helpers. Arguments follow the JNI C ABI. */
+.p2align 2
+.Ljni_find_class:
+    stp x29, x30, [sp, #-16]!
+    ldr x9, [x0]
+    ldr x16, [x9, #48]                 // JNINativeInterface::FindClass (6)
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret
+
+.p2align 2
+.Ljni_get_method:
+    stp x29, x30, [sp, #-16]!
+    ldr x9, [x0]
+    ldr x16, [x9, #264]                // GetMethodID (33)
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret
+
+.p2align 2
+.Ljni_new_object:
+    stp x29, x30, [sp, #-16]!
+    ldr x9, [x0]
+    ldr x16, [x9, #240]                // NewObjectA (30)
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret
+
+.p2align 2
+.Ljni_new_global:
+    stp x29, x30, [sp, #-16]!
+    ldr x9, [x0]
+    ldr x16, [x9, #168]                // NewGlobalRef (21)
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret
+
+.p2align 2
+.Ljni_call_object:
+    stp x29, x30, [sp, #-16]!
+    ldr x9, [x0]
+    ldr x16, [x9, #288]                // CallObjectMethodA (36)
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret
+
+.p2align 2
+.Ljni_call_void:
+    stp x29, x30, [sp, #-16]!
+    ldr x9, [x0]
+    ldr x16, [x9, #504]                // CallVoidMethodA (63)
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret
+
+.p2align 2
+.Ljni_new_string_utf:
+    stp x29, x30, [sp, #-16]!
+    ldr x9, [x0]
+    ldr x16, [x9, #1344]               // NewStringUTF (168)
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret
+
+.p2align 2
+.Ljni_call_boolean_void:
+    stp x29, x30, [sp, #-32]!
+    str w3, [sp, #16]
+    str xzr, [sp, #24]
+    add x3, sp, #16
+    ldr x9, [x0]
+    ldr x16, [x9, #504]                // CallVoidMethodA (63)
+    blr x16
+    ldp x29, x30, [sp], #32
+    ret
+
+/* Try WebView.goBack() when the Android Back key is received. */
+.p2align 2
+.Lwebview_go_back:
+    stp x29, x30, [sp, #-48]!
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    adrp x9, .Lg_env
+    ldr x19, [x9, :lo12:.Lg_env]
+    adrp x9, .Lg_webview
+    ldr x20, [x9, :lo12:.Lg_webview]
+    cbz x19, .Lwebview_back_done
+    cbz x20, .Lwebview_back_done
+
+    mov x0, x19
+    adrp x1, .Lstr_webview_class
+    add x1, x1, :lo12:.Lstr_webview_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_back_done
+    mov x21, x0
+    mov x0, x19
+    mov x1, x21
+    adrp x2, .Lstr_can_go_back
+    add x2, x2, :lo12:.Lstr_can_go_back
+    adrp x3, .Lstr_bool_return_sig
+    add x3, x3, :lo12:.Lstr_bool_return_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_back_done
+    mov x22, x0
+    mov x0, x19
+    mov x1, x20
+    mov x2, x22
+    mov x3, xzr
+    ldr x9, [x0]
+    ldr x16, [x9, #312]                // CallBooleanMethodA (39)
+    blr x16
+    cbz w0, .Lwebview_back_done
+
+    mov x0, x19
+    mov x1, x21
+    adrp x2, .Lstr_go_back
+    add x2, x2, :lo12:.Lstr_go_back
+    adrp x3, .Lstr_void_ctor_sig
+    add x3, x3, :lo12:.Lstr_void_ctor_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_back_done
+    mov x22, x0
+    mov x0, x19
+    mov x1, x20
+    mov x2, x22
+    mov x3, xzr
+    bl .Ljni_call_void
+
+.Lwebview_back_done:
+    ldp x21, x22, [sp, #32]
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #48
+    ret
+
+/* Pause/resume/destroy callbacks keep WebView timers and native resources tidy. */
+.p2align 2
+.Lactivity_resume:
+    b .Lwebview_resume
+
+.p2align 2
+.Lactivity_pause:
+    b .Lwebview_pause
+
+.p2align 2
+.Lactivity_destroy:
+    b .Lwebview_destroy
+
+.Lwebview_resume:
+    b .Lwebview_lifecycle_resume
+.Lwebview_pause:
+    b .Lwebview_lifecycle_pause
+.Lwebview_destroy:
+    b .Lwebview_lifecycle_destroy
+
+.Lwebview_lifecycle_resume:
+    mov x2, #1
+    b .Lwebview_lifecycle
+.Lwebview_lifecycle_pause:
+    mov x2, #2
+    b .Lwebview_lifecycle
+.Lwebview_lifecycle_destroy:
+    mov x2, #3
+.Lwebview_lifecycle:
+    stp x29, x30, [sp, #-48]!
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    mov w22, w2
+    adrp x9, .Lg_env
+    ldr x19, [x9, :lo12:.Lg_env]
+    adrp x9, .Lg_webview
+    ldr x20, [x9, :lo12:.Lg_webview]
+    cbz x19, .Lwebview_lifecycle_done
+    cbz x20, .Lwebview_lifecycle_done
+    mov x0, x19
+    adrp x1, .Lstr_webview_class
+    add x1, x1, :lo12:.Lstr_webview_class
+    bl .Ljni_find_class
+    cbz x0, .Lwebview_lifecycle_done
+    mov x21, x0
+    mov x0, x19
+    mov x1, x21
+    cmp w22, #1
+    b.eq .Lwebview_method_resume
+    cmp w22, #2
+    b.eq .Lwebview_method_pause
+    adrp x2, .Lstr_destroy
+    add x2, x2, :lo12:.Lstr_destroy
+    b .Lwebview_method_lookup
+.Lwebview_method_resume:
+    adrp x2, .Lstr_on_resume
+    add x2, x2, :lo12:.Lstr_on_resume
+    b .Lwebview_method_lookup
+.Lwebview_method_pause:
+    adrp x2, .Lstr_on_pause
+    add x2, x2, :lo12:.Lstr_on_pause
+.Lwebview_method_lookup:
+    adrp x3, .Lstr_void_ctor_sig
+    add x3, x3, :lo12:.Lstr_void_ctor_sig
+    bl .Ljni_get_method
+    cbz x0, .Lwebview_lifecycle_done
+    mov x21, x0
+    mov x0, x19
+    mov x1, x20
+    mov x2, x21
+    mov x3, xzr
+    bl .Ljni_call_void
+
+    cmp w22, #3
+    b.ne .Lwebview_lifecycle_done
+    // Delete the global reference after WebView.destroy().
+    mov x0, x19
+    mov x1, x20
+    ldr x9, [x0]
+    ldr x16, [x9, #176]                // DeleteGlobalRef (22)
+    blr x16
+    adrp x9, .Lg_webview
+    str xzr, [x9, :lo12:.Lg_webview]
+
+.Lwebview_lifecycle_done:
+    ldp x21, x22, [sp, #32]
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #48
+    ret
+
 .bss
 .p2align 3
 .Lg_window:
@@ -586,5 +1201,49 @@ ANativeActivity_onCreate:
     .word 0
 .Lg_mode:
     .word 0
+.Lg_env:
+    .xword 0
+.Lg_webview:
+    .xword 0
+
+.section .rodata
+.p2align 3
+.Lstr_webview_class:       .asciz "android/webkit/WebView"
+.Lstr_webview_client_class:.asciz "android/webkit/WebViewClient"
+.Lstr_websettings_class:   .asciz "android/webkit/WebSettings"
+.Lstr_activity_class:     .asciz "android/app/Activity"
+.Lstr_init:                .asciz "<init>"
+.Lstr_webview_ctor_sig:    .asciz "(Landroid/content/Context;)V"
+.Lstr_void_ctor_sig:       .asciz "()V"
+.Lstr_set_content_view:    .asciz "setContentView"
+.Lstr_set_content_view_sig:.asciz "(Landroid/view/View;)V"
+.Lstr_set_webview_client:  .asciz "setWebViewClient"
+.Lstr_set_webview_client_sig:.asciz "(Landroid/webkit/WebViewClient;)V"
+.Lstr_get_settings:        .asciz "getSettings"
+.Lstr_get_settings_sig:    .asciz "()Landroid/webkit/WebSettings;"
+.Lstr_bool_sig:            .asciz "(Z)V"
+.Lstr_bool_return_sig:     .asciz "()Z"
+.Lstr_set_js:              .asciz "setJavaScriptEnabled"
+.Lstr_set_dom:             .asciz "setDomStorageEnabled"
+.Lstr_set_overview:        .asciz "setLoadWithOverviewMode"
+.Lstr_set_wide_view:       .asciz "setUseWideViewPort"
+.Lstr_set_support_zoom:    .asciz "setSupportZoom"
+.Lstr_set_builtin_zoom:    .asciz "setBuiltInZoomControls"
+.Lstr_set_display_zoom:    .asciz "setDisplayZoomControls"
+.Lstr_set_js_popups:       .asciz "setJavaScriptCanOpenWindowsAutomatically"
+.Lstr_set_file_access:     .asciz "setAllowFileAccess"
+.Lstr_set_content_access:  .asciz "setAllowContentAccess"
+.Lstr_load_data_base:      .asciz "loadDataWithBaseURL"
+.Lstr_load_data_base_sig:  .asciz "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+.Lstr_home_base:           .asciz "https://asmbrowser.local/"
+.Lstr_html_mime:           .asciz "text/html"
+.Lstr_utf8:                .asciz "UTF-8"
+.Lstr_can_go_back:         .asciz "canGoBack"
+.Lstr_go_back:             .asciz "goBack"
+.Lstr_on_resume:           .asciz "onResume"
+.Lstr_on_pause:            .asciz "onPause"
+.Lstr_destroy:             .asciz "destroy"
+.Lstr_home_html:
+    .asciz "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'><meta name='color-scheme' content='dark'><title>AsmBrowser</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1020;color:#edf2ff;font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;display:flex;justify-content:center;align-items:flex-start;padding:12vh 18px 40px}.wrap{width:min(100%,560px)}.brand{font-size:14px;letter-spacing:.18em;text-transform:uppercase;color:#9aa8c7;font-weight:700}.logo{font-size:40px;font-weight:800;letter-spacing:-.05em;margin:12px 0 8px}.logo span{color:#70a5ff}.sub{color:#9aa8c7;margin:0 0 30px}.search{display:flex;gap:8px;background:#171f33;border:1px solid #34415d;border-radius:17px;padding:7px;box-shadow:0 14px 40px #0005}.search input{min-width:0;flex:1;background:transparent;border:0;outline:0;color:white;font-size:16px;padding:12px}.search button{border:0;border-radius:12px;padding:0 20px;background:#77a8ff;color:#081327;font-weight:800;font-size:15px}.hint{font-size:12px;color:#8090b3;margin:10px 4px 26px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{display:block;text-decoration:none;color:#edf2ff;background:#151e30;border:1px solid #293650;border-radius:14px;padding:17px}.tile b{display:block;margin-bottom:5px}.tile small{color:#91a0bf}.foot{margin-top:30px;text-align:center;color:#7181a3;font-size:11px}</style></head><body><main class='wrap'><div class='brand'>AARCH64 · ANDROID</div><div class='logo'>Asm<span>Browser</span></div><p class='sub'>A small browser, built in Assembly.</p><form class='search' onsubmit='return go()'><input id='q' type='text' placeholder='Search or enter a website address' autocomplete='off' autocapitalize='none' spellcheck='false'><button type='submit'>Go</button></form><div class='hint'>Try a website like example.com, or type something to search.</div><section class='grid'><a class='tile' href='https://www.google.com/'><b>Google</b><small>Search the web</small></a><a class='tile' href='https://www.wikipedia.org/'><b>Wikipedia</b><small>Explore knowledge</small></a><a class='tile' href='https://github.com/'><b>GitHub</b><small>Projects and code</small></a><a class='tile' href='https://example.com/'><b>Example</b><small>Test a simple page</small></a></section><div class='foot'>Web rendering powered by Android System WebView</div></main><script>function go(){let s=document.getElementById('q').value.trim();if(!s)return false;if(!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)){if(s.includes(' ')||!s.includes('.'))s='https://www.google.com/search?q='+encodeURIComponent(s);else s='https://'+s;}location.href=s;return false;}</script></body></html>"
 
 .section .note.GNU-stack,"",%progbits
