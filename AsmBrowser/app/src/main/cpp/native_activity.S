@@ -1,4 +1,4 @@
-/* AsmBrowser 0.1: pure AArch64 assembly NativeActivity bootstrap and UI placeholder. */
+/* AsmBrowser 0.2: AArch64-only NativeActivity shell with touch controls. */
 .text
 .p2align 2
 .global ANativeActivity_onCreate
@@ -19,15 +19,24 @@ ANativeActivity_onCreate:
     adrp x10, .Lwindow_destroyed
     add x10, x10, :lo12:.Lwindow_destroyed
     str x10, [x9, #80]                 // onNativeWindowDestroyed
+    adrp x10, .Linput_queue_created
+    add x10, x10, :lo12:.Linput_queue_created
+    str x10, [x9, #88]                 // onInputQueueCreated
+    adrp x10, .Linput_queue_destroyed
+    add x10, x10, :lo12:.Linput_queue_destroyed
+    str x10, [x9, #96]                 // onInputQueueDestroyed
     ldp x29, x30, [sp], #16
     ret
 .size ANativeActivity_onCreate, .-ANativeActivity_onCreate
 
 .p2align 2
 .Lwindow_created:
-    stp x29, x30, [sp, #-16]!
-    stp x19, x20, [sp, #-16]!
+    stp x29, x30, [sp, #-32]!
+    stp x19, x20, [sp, #16]
     mov x19, x1
+    adrp x9, .Lg_window
+    add x9, x9, :lo12:.Lg_window
+    str x19, [x9]
     mov x0, x19
     mov w1, wzr
     mov w2, wzr
@@ -35,8 +44,8 @@ ANativeActivity_onCreate:
     bl ANativeWindow_setBuffersGeometry
     mov x0, x19
     bl .Lrender_window
-    ldp x19, x20, [sp], #16
-    ldp x29, x30, [sp], #16
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #32
     ret
 
 .p2align 2
@@ -47,6 +56,168 @@ ANativeActivity_onCreate:
 
 .p2align 2
 .Lwindow_destroyed:
+    adrp x9, .Lg_window
+    str xzr, [x9, :lo12:.Lg_window]
+    ret
+
+/* NativeActivity passes its ALooper* at offset 72 on 64-bit Android. */
+.p2align 2
+.Linput_queue_created:
+    stp x29, x30, [sp, #-32]!
+    stp x19, x20, [sp, #16]
+    mov x19, x0                       // ANativeActivity*
+    mov x20, x1                       // AInputQueue*
+    adrp x9, .Lg_queue
+    str x20, [x9, :lo12:.Lg_queue]
+    ldr x1, [x19, #72]                // activity->looper
+    mov x0, x20
+    mov w2, #1                        // looper ident
+    adrp x3, .Linput_callback
+    add x3, x3, :lo12:.Linput_callback
+    mov x4, xzr
+    bl AInputQueue_attachLooper
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+
+.p2align 2
+.Linput_queue_destroyed:
+    stp x29, x30, [sp, #-32]!
+    stp x19, x20, [sp, #16]
+    mov x20, x1
+    adrp x9, .Lg_queue
+    ldr x19, [x9, :lo12:.Lg_queue]
+    cmp x19, x20
+    b.ne .Linput_destroy_done
+    mov x0, x20
+    bl AInputQueue_detachLooper
+    adrp x9, .Lg_queue
+    str xzr, [x9, :lo12:.Lg_queue]
+.Linput_destroy_done:
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+
+/* ALooper callback: drain all queued events and handle ACTION_UP taps. */
+.p2align 2
+.Linput_callback:
+    stp x29, x30, [sp, #-64]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    stp x23, x24, [sp, #48]
+    adrp x9, .Lg_queue
+    ldr x19, [x9, :lo12:.Lg_queue]
+    cbz x19, .Linput_callback_done
+
+.Linput_event_loop:
+    sub sp, sp, #16
+    mov x0, x19
+    mov x1, sp
+    bl AInputQueue_getEvent
+    cmp w0, #0
+    b.lt .Linput_queue_empty
+    ldr x20, [sp]
+    add sp, sp, #16
+
+    mov x0, x19
+    mov x1, x20
+    bl AInputQueue_preDispatchEvent
+    cmp w0, #0
+    b.ne .Linput_event_loop
+
+    mov x0, x20
+    bl AInputEvent_getType
+    cmp w0, #2                         // AINPUT_EVENT_TYPE_MOTION
+    b.ne .Linput_finish_event
+
+    mov x0, x20
+    bl AMotionEvent_getAction
+    and w0, w0, #0xff                  // AMOTION_EVENT_ACTION_MASK
+    cmp w0, #1                         // AMOTION_EVENT_ACTION_UP
+    b.ne .Linput_finish_event
+
+    mov x0, x20
+    mov w1, wzr
+    bl AMotionEvent_getX
+    fcvtzs w21, s0
+    mov x0, x20
+    mov w1, wzr
+    bl AMotionEvent_getY
+    fcvtzs w22, s0
+    mov w0, w21
+    mov w1, w22
+    bl .Lhandle_touch
+
+.Linput_finish_event:
+    mov x0, x19
+    mov x1, x20
+    mov w2, #1
+    bl AInputQueue_finishEvent
+    b .Linput_event_loop
+
+.Linput_queue_empty:
+    add sp, sp, #16
+.Linput_callback_done:
+    mov w0, #1                         // keep callback registered
+    ldp x23, x24, [sp, #48]
+    ldp x21, x22, [sp, #32]
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #64
+    ret
+
+/* x0=x, x1=y. Mode 1 selects URL; 2/3/4 select nav controls; 5 selects page. */
+.p2align 2
+.Lhandle_touch:
+    stp x29, x30, [sp, #-32]!
+    stp x19, x20, [sp, #16]
+    mov w19, w0
+    mov w20, w1
+    adrp x9, .Lg_height
+    ldr w10, [x9, :lo12:.Lg_height]
+    cmp w20, #112
+    b.lt .Ltouch_check_bottom
+    cmp w20, #168
+    b.le .Ltouch_url
+.Ltouch_check_bottom:
+    sub w11, w10, #84
+    cmp w20, w11
+    b.ge .Ltouch_bottom
+    cmp w20, #208
+    b.lt .Ltouch_done
+    cmp w20, #404
+    b.gt .Ltouch_done
+    mov w12, #5
+    b .Ltouch_store
+.Ltouch_url:
+    mov w12, #1
+    b .Ltouch_store
+.Ltouch_bottom:
+    adrp x9, .Lg_width
+    ldr w10, [x9, :lo12:.Lg_width]
+    mov w11, #3
+    udiv w11, w10, w11
+    cmp w19, w11
+    b.lt .Ltouch_back
+    lsl w13, w11, #1
+    cmp w19, w13
+    b.lt .Ltouch_refresh
+    mov w12, #4
+    b .Ltouch_store
+.Ltouch_back:
+    mov w12, #2
+    b .Ltouch_store
+.Ltouch_refresh:
+    mov w12, #3
+.Ltouch_store:
+    adrp x9, .Lg_mode
+    str w12, [x9, :lo12:.Lg_mode]
+    adrp x9, .Lg_window
+    ldr x0, [x9, :lo12:.Lg_window]
+    bl .Lrender_window
+.Ltouch_done:
+    ldp x19, x20, [sp, #16]
+    ldp x29, x30, [sp], #32
     ret
 
 .p2align 2
@@ -68,6 +239,10 @@ ANativeActivity_onCreate:
     ldr w21, [sp, #4]                  // height
     ldr w22, [sp, #8]                  // stride
     ldr x23, [sp, #16]                 // bits
+    adrp x9, .Lg_width
+    str w20, [x9, :lo12:.Lg_width]
+    adrp x9, .Lg_height
+    str w21, [x9, :lo12:.Lg_height]
 
     // Background.
     mov x0, x23
@@ -102,9 +277,7 @@ ANativeActivity_onCreate:
     movk w6, #0xFFA8, lsl #16
     bl .Ldraw_rect
 
-    // Address field.
-    cmp w20, #56
-    b.ls .Lskip_address
+    // Address field; selecting it draws a visible accent outline and caret.
     mov x0, x23
     mov w1, w22
     mov w2, #24
@@ -114,9 +287,49 @@ ANativeActivity_onCreate:
     movz w6, #0x3024
     movk w6, #0xFF3B, lsl #16
     bl .Ldraw_rect
-.Lskip_address:
+    adrp x9, .Lg_mode
+    ldr w9, [x9, :lo12:.Lg_mode]
+    cmp w9, #1
+    b.ne .Laddress_not_selected
+    mov x0, x23
+    mov w1, w22
+    mov w2, #24
+    mov w3, #112
+    sub w4, w20, #48
+    mov w5, #3
+    movz w6, #0xD244
+    movk w6, #0xFFA8, lsl #16
+    bl .Ldraw_rect
+    mov x0, x23
+    mov w1, w22
+    mov w2, #24
+    mov w3, #165
+    sub w4, w20, #48
+    mov w5, #3
+    movz w6, #0xD244
+    movk w6, #0xFFA8, lsl #16
+    bl .Ldraw_rect
+    mov x0, x23
+    mov w1, w22
+    mov w2, #24
+    mov w3, #112
+    mov w4, #3
+    mov w5, #56
+    movz w6, #0xD244
+    movk w6, #0xFFA8, lsl #16
+    bl .Ldraw_rect
+    mov x0, x23
+    mov w1, w22
+    mov w2, #42
+    mov w3, #126
+    mov w4, #3
+    mov w5, #28
+    movz w6, #0xD244
+    movk w6, #0xFFA8, lsl #16
+    bl .Ldraw_rect
+.Laddress_not_selected:
 
-    // Content card and placeholder text bars.
+    // Content card and placeholder content bars.
     cmp w20, #220
     b.ls .Lskip_card
     mov x0, x23
@@ -160,7 +373,7 @@ ANativeActivity_onCreate:
     bl .Ldraw_rect
 .Lskip_card:
 
-    // Bottom navigation strip and three indicators.
+    // Bottom navigation strip.
     mov x0, x23
     mov w1, w22
     mov w2, wzr
@@ -171,16 +384,40 @@ ANativeActivity_onCreate:
     movk w6, #0xFF2C, lsl #16
     bl .Ldraw_rect
 
+    // Left control: active on startup and mode 2.
+    adrp x9, .Lg_mode
+    ldr w9, [x9, :lo12:.Lg_mode]
+    cmp w9, #0
+    b.eq .Lleft_active
+    cmp w9, #2
+    b.eq .Lleft_active
+    movz w6, #0x5147
+    movk w6, #0xFF5B, lsl #16
+    b .Lleft_draw
+.Lleft_active:
+    movz w6, #0xD244
+    movk w6, #0xFFA8, lsl #16
+.Lleft_draw:
     mov x0, x23
     mov w1, w22
     mov w2, #52
     sub w3, w21, #54
     mov w4, #34
     mov w5, #6
-    movz w6, #0xD244
-    movk w6, #0xFFA8, lsl #16
     bl .Ldraw_rect
 
+    // Center control: active on mode 3.
+    adrp x9, .Lg_mode
+    ldr w9, [x9, :lo12:.Lg_mode]
+    cmp w9, #3
+    b.eq .Lcenter_active
+    movz w6, #0x5147
+    movk w6, #0xFF5B, lsl #16
+    b .Lcenter_draw
+.Lcenter_active:
+    movz w6, #0xD244
+    movk w6, #0xFFA8, lsl #16
+.Lcenter_draw:
     mov x0, x23
     mov w1, w22
     lsr w2, w20, #1
@@ -188,18 +425,26 @@ ANativeActivity_onCreate:
     sub w3, w21, #54
     mov w4, #34
     mov w5, #6
-    movz w6, #0x5147
-    movk w6, #0xFF5B, lsl #16
     bl .Ldraw_rect
 
+    // Right control: active on mode 4.
+    adrp x9, .Lg_mode
+    ldr w9, [x9, :lo12:.Lg_mode]
+    cmp w9, #4
+    b.eq .Lright_active
+    movz w6, #0x5147
+    movk w6, #0xFF5B, lsl #16
+    b .Lright_draw
+.Lright_active:
+    movz w6, #0xD244
+    movk w6, #0xFFA8, lsl #16
+.Lright_draw:
     mov x0, x23
     mov w1, w22
     sub w2, w20, #86
     sub w3, w21, #54
     mov w4, #34
     mov w5, #6
-    movz w6, #0x5147
-    movk w6, #0xFF5B, lsl #16
     bl .Ldraw_rect
 
     mov x0, x19
@@ -238,5 +483,18 @@ ANativeActivity_onCreate:
     b.ne .Lrect_row
 .Ldraw_rect_done:
     ret
+
+.bss
+.p2align 3
+.Lg_window:
+    .xword 0
+.Lg_queue:
+    .xword 0
+.Lg_width:
+    .word 0
+.Lg_height:
+    .word 0
+.Lg_mode:
+    .word 0
 
 .section .note.GNU-stack,"",%progbits
